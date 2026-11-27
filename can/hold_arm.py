@@ -129,7 +129,7 @@ def parse_args(argv=None):
                         '"5=-1.5455" or "4=0.03,5=-1.5455"')
     p.add_argument("--gravity-lib", default=None,
                    help="path to a gravity model .so "
-                        "(default gravity/build/libgravity.so = 2.0 template)")
+                        "(default gravity/build/libgravity.so = gravity/model)")
     p.add_argument("--test", default=None, metavar="AXIS:NM",
                    help="sign test: bypass gravity, apply a constant torque to one axis, "
                         "e.g. --test 2:+0.3")

@@ -6,7 +6,7 @@
 
 | | v2（默认） | v1 |
 |---|---|---|
-| 源码 | `arm-pc-sim/2.0/User/gravity/` | `3-20-new-controller-arm/User/gravity/` |
+| 源码 | `gravity/model/`（本仓库，已从 2.0 模板并入） | `3-20-new-controller-arm/User/gravity/` |
 | 几何 | Craig 改进 DH | Craig 改进 DH |
 | 质量模型 | **电机集中质量**（每台电机质量挂到指定连杆） | URDF 连杆质量 + 质心 |
 | 参数入口 | `robot_parameters.h`（DH/零点/符号/质量/质心全在这） | `gravity_config.h` + URDF 转换 |
@@ -15,6 +15,14 @@
 | 产物 | `libgravity.so` | `libgravity_v1.so` |
 
 两套的对外接口完全一致：`GravityComp_Calculate(encoder[6], torque[6])`。
+
+## 源码来源
+
+`gravity/model/` 是从 2.0 模板（`arm-pc-sim/2.0/User/gravity/`）搬进来的副本，
+搬入时只改了一个值：`robot_parameters.h` 的 `GRAVITY_COMP_GAIN` 从 `0.6f` 改为 `1.0f`
+（实机验证后确认）。
+
+原 `2.0/` 目录不再需要，删掉不影响构建。
 
 ## 构建
 

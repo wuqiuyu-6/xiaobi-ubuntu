@@ -87,7 +87,7 @@ def main(argv=None) -> int:
     elif args.v1:
         path, model_name = V1_LIB, "3-20 firmware configuration (identified on)"
     else:
-        path, model_name = DEFAULT_LIB, "2.0 template (lumped motor mass)"
+        path, model_name = DEFAULT_LIB, "gravity/model (lumped motor mass)"
     model = GravityModel(path)
 
     poses = read_poses(args, ENCODER_ZERO["v1" if (args.v1 or args.cad) else "v2"])

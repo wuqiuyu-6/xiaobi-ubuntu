@@ -6,11 +6,6 @@ __pycache__/
 *.exe
 legacy/c-uart/build/
 
-# Firmware template copy: only the sources are tracked, the toolchain blobs
-# (Drivers/lib/MDK-ARM) are not needed to build the gravity model.
-2.0/Core/
-2.0/Drivers/
-2.0/lib/
-2.0/MDK-ARM/
-2.0/tools/
-2.0/CtrBoard.ioc
+# The 2.0 template folder was only an input: its gravity sources now live in
+# gravity/model/, so the folder itself is not tracked and can be deleted.
+2.0/

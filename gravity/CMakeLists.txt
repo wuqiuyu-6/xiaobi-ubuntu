@@ -6,16 +6,18 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 
 # Two firmware gravity models exist side by side:
 #
-#   v2 (default)  arm-pc-sim/2.0/User/gravity
+#   v2 (default)  gravity/model/
 #                 Craig DH + lumped motor mass, all parameters in
 #                 robot_parameters.h, no URDF, no identified correction.
+#                 These sources live in this repository; nothing outside
+#                 gravity/ is needed to build them.
 #
 #   v1            ../../3-20-new-controller-arm/User/gravity
 #                 URDF-derived DH/link masses plus the J2/J3 identified fix.
 #
 # Both export GravityComp_Calculate(encoder[6], torque[6]).
-set(GRAVITY_V2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../2.0/User/gravity"
-    CACHE PATH "v2 template gravity sources")
+set(GRAVITY_V2_DIR "${CMAKE_CURRENT_SOURCE_DIR}/model"
+    CACHE PATH "v2 gravity sources (in-repo copy)")
 set(GRAVITY_V1_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../3-20-new-controller-arm/User/gravity"
     CACHE PATH "v1 gravity sources (CtrBoard repository)")
 

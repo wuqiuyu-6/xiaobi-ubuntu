@@ -3,7 +3,7 @@
 
 The shared libraries are built from firmware sources without modification:
 
-  v2 (default)  arm-pc-sim/2.0/User/gravity
+  v2 (default)  gravity/model/  (in this repository)
                 Craig DH + lumped motor mass; every parameter lives in
                 robot_parameters.h. No URDF, no identified correction.
 
