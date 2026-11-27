@@ -22,10 +22,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "can"))
 
-from gravity_bridge import CAD_LIB, DEFAULT_LIB, GravityModel  # noqa: E402
+from gravity_bridge import CAD_LIB, DEFAULT_LIB, V1_LIB, GravityModel  # noqa: E402
 
-# GRAVITY_JOINT_MAP encoder_zero from gravity_config.h
-ENCODER_ZERO = [0.0, -1.54, -1.66, 1.52, 0.0, 0.0]
+# encoder_zero of each model, so --zero always means "that model's zero pose"
+ENCODER_ZERO = {
+    "v2": [0.30, -1.50, -1.65, -0.20, 0.01, 0.00],   # robot_parameters.h
+    "v1": [0.0, -1.54, -1.66, 1.52, 0.0, 0.0],       # gravity_config.h
+}
 # URDF / models 目录里的命名是 J0..J5，和 CAN ID 1..6 一一对应。
 # （固件 gravity_config.h 的注释把同一批轴叫 J1..J6，注意差一位。）
 AXES = [f"J{i}" for i in range(6)]
@@ -39,11 +42,11 @@ def parse_pose(text: str) -> list[float]:
     return values
 
 
-def read_poses(args) -> list[list[float]]:
+def read_poses(args, zero_pose) -> list[list[float]]:
     if args.q is not None:
         return [parse_pose(args.q)]
     if args.zero:
-        return [ENCODER_ZERO]
+        return [zero_pose]
     lines = Path(args.q_file).read_text(encoding="utf-8").splitlines() if args.q_file \
         else sys.stdin.read().splitlines()
     poses = []
@@ -69,19 +72,29 @@ def main(argv=None) -> int:
     p.add_argument("--q", default=None, help='six encoder angles, e.g. "0,-1.54,-1.66,1.52,0,0"')
     p.add_argument("--zero", action="store_true", help="use the joint-map zero pose")
     p.add_argument("--q-file", default=None, help="file with one pose per line")
-    p.add_argument("--cad", action="store_true", help="use the CAD-only model (identified off)")
+    p.add_argument("--v1", action="store_true",
+                   help="use the 3-20 model instead of the 2.0 template")
+    p.add_argument("--cad", action="store_true",
+                   help="use the 3-20 CAD-only model (identified correction off)")
+    p.add_argument("--lib", default=None, help="path to a model .so")
     p.add_argument("--csv", type=Path, default=None, help="write results to CSV")
     args = p.parse_args(argv)
 
-    poses = read_poses(args)
+    if args.lib:
+        path, model_name = args.lib, f"custom {args.lib}"
+    elif args.cad:
+        path, model_name = CAD_LIB, "3-20 CAD only (identified correction off)"
+    elif args.v1:
+        path, model_name = V1_LIB, "3-20 firmware configuration (identified on)"
+    else:
+        path, model_name = DEFAULT_LIB, "2.0 template (lumped motor mass)"
+    model = GravityModel(path)
+
+    poses = read_poses(args, ENCODER_ZERO["v1" if (args.v1 or args.cad) else "v2"])
     if not poses:
         print("no pose given; use --q, --zero, --q-file or pipe lines on stdin",
               file=sys.stderr)
         return 1
-
-    model = GravityModel(CAD_LIB if args.cad else DEFAULT_LIB)
-    model_name = "CAD only (identified correction off)" if args.cad \
-        else "firmware configuration (identified correction on)"
 
     writer = None
     if args.csv is not None:

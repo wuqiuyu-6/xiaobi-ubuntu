@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "can"))
 
-from gravity_bridge import CAD_LIB, DEFAULT_LIB, GravityModel  # noqa: E402
+from gravity_bridge import CAD_LIB, DEFAULT_LIB, V1_LIB, GravityModel  # noqa: E402
 
 FIRMWARE = ROOT.parent / "3-20-new-controller-arm"
 CONVERSION = FIRMWARE / "models" / "hevrobot_firmware_conversion.json"
@@ -49,7 +49,7 @@ def test_cad_matches_reference() -> bool:
 
 def test_identified_only_touches_two_axes() -> bool:
     cad = GravityModel(CAD_LIB)
-    identified = GravityModel(DEFAULT_LIB)
+    identified = GravityModel(V1_LIB)
     poses = [
         ENCODER_ZERO,
         [0.3, -1.2, -1.0, 1.0, 0.2, -0.1],
@@ -68,6 +68,34 @@ def test_identified_only_touches_two_axes() -> bool:
             print(f"FAIL: identified delta exceeded its limit at {pose}")
             return False
     print("PASS: identified correction only touches J2/J3 within its limits")
+    return True
+
+
+def test_v2_model() -> bool:
+    """The 2.0 template: lumped motor mass, parameters in robot_parameters.h."""
+    model = GravityModel(DEFAULT_LIB)
+    if not model.model_valid():
+        print("FAIL: v2 GravityComp_ModelValid() says the parameters are inconsistent")
+        return False
+
+    # zero pose from robot_parameters.h ENCODER_ZERO
+    zero = [0.30, -1.50, -1.65, -0.20, 0.01, 0.00]
+    tau = model(zero)
+    if not all(isinstance(v, float) and abs(v) < 100 for v in tau):
+        print(f"FAIL: v2 produced non-finite torque {tau}")
+        return False
+
+    # J0 is the vertical base rotation: no gravity moment, and rotating it
+    # must not change any other axis.
+    if abs(tau[0]) > 1e-5:
+        print(f"FAIL: v2 J0 torque should be zero, got {tau[0]:.5f}")
+        return False
+    yawed = model([zero[0] + 0.5] + zero[1:])
+    if max(abs(a - b) for a, b in zip(tau, yawed)) > 1e-5:
+        print("FAIL: v2 rotating the vertical base changed a gravity torque")
+        return False
+
+    print(f"PASS: v2 model valid, zero pose {[round(v, 3) for v in tau]}")
     return True
 
 
@@ -97,7 +125,7 @@ def test_geometry_behaves() -> bool:
 
 def main() -> int:
     results = [test_cad_matches_reference(), test_identified_only_touches_two_axes(),
-               test_geometry_behaves()]
+               test_v2_model(), test_geometry_behaves()]
     return 0 if all(results) else 1
 
 

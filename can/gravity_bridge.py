@@ -1,29 +1,56 @@
 #!/usr/bin/env python3
 """ctypes bridge to the firmware's own gravity compensation.
 
-The shared library is built from the CtrBoard sources without modification:
+The shared libraries are built from firmware sources without modification:
 
-    3-20-new-controller-arm/User/gravity/gravity_comp.c
-    3-20-new-controller-arm/User/gravity/gravity_math.c
-    3-20-new-controller-arm/User/gravity/gravity_identified.c
+  v2 (default)  arm-pc-sim/2.0/User/gravity
+                Craig DH + lumped motor mass; every parameter lives in
+                robot_parameters.h. No URDF, no identified correction.
 
-so whatever DH table, link masses or identified correction the firmware uses
-today is exactly what the PC evaluates. Rebuild with:
+  v1            ../3-20-new-controller-arm/User/gravity
+                URDF-derived DH/link masses plus the J2/J3 identified fix.
+
+Rebuild with:
 
     cmake -S gravity -B gravity/build && cmake --build gravity/build
 
-Two libraries are produced:
-    libgravity.so      same configuration as the firmware (identified on)
-    libgravity_cad.so  GRAVITY_IDENTIFIED_ENABLE=0, for reference comparison
+Libraries:
+    libgravity.so      v2, the default model
+    libgravity_v1.so   v1, same configuration as the CtrBoard firmware
+    libgravity_cad.so  v1 with GRAVITY_IDENTIFIED_ENABLE=0 (documented golden
+                       reference only)
 """
 
 from __future__ import annotations
 
 import ctypes
+import sys
 from pathlib import Path
 
-DEFAULT_LIB = Path(__file__).resolve().parents[1] / "gravity" / "build" / "libgravity.so"
-CAD_LIB = Path(__file__).resolve().parents[1] / "gravity" / "build" / "libgravity_cad.so"
+_BUILD = Path(__file__).resolve().parents[1] / "gravity" / "build"
+
+
+def _find_library(stem: str) -> Path:
+    """Locate a gravity library for any OS and any CMake generator.
+
+    Linux/Makefiles -> build/libgravity.so
+    macOS           -> build/libgravity.dylib
+    Windows/MSVC    -> build/gravity.dll (or build/Release/gravity.dll)
+    """
+    names = (f"{stem}.dll", f"lib{stem}.so", f"lib{stem}.dylib")
+    for directory in (_BUILD, _BUILD / "Release", _BUILD / "Debug",
+                      _BUILD / "RelWithDebInfo", _BUILD / "MinSizeRel"):
+        for name in names:
+            candidate = directory / name
+            if candidate.exists():
+                return candidate
+    default = f"{stem}.dll" if sys.platform.startswith("win") else f"lib{stem}.so"
+    return _BUILD / default
+
+
+DEFAULT_LIB = _find_library("gravity")       # v2
+V1_LIB = _find_library("gravity_v1")         # v1
+CAD_LIB = _find_library("gravity_cad")       # v1, identified off
 
 
 class GravityModel:
@@ -48,7 +75,16 @@ class GravityModel:
             ctypes.POINTER(ctypes.c_float),
             ctypes.POINTER(ctypes.c_float),
         ]
+        self._has_valid = hasattr(self.lib, "GravityComp_ModelValid")
+        if self._has_valid:
+            self.lib.GravityComp_ModelValid.restype = ctypes.c_int
         self._array = ctypes.c_float * 6
+
+    def model_valid(self) -> bool:
+        """v2 only: false when robot_parameters.h is inconsistent."""
+        if not self._has_valid:
+            return True
+        return bool(self.lib.GravityComp_ModelValid())
 
     def __call__(self, encoder_angles) -> list[float]:
         if len(encoder_angles) != 6:

@@ -47,7 +47,8 @@ if VENDOR.is_dir():
     sys.path.insert(0, str(VENDOR))
 sys.path.insert(0, str(HERE))
 
-LIB = HERE / "lib" / "libdm_device.so"
+_LIB_NAME = "dm_device.dll" if sys.platform.startswith("win") else "libdm_device.so"
+LIB = HERE / "lib" / _LIB_NAME
 if LIB.exists() and "MOTOR_DM_DEVICE_LIB" not in os.environ:
     os.environ["MOTOR_DM_DEVICE_LIB"] = str(LIB)
 
@@ -91,7 +92,7 @@ def parse_args(argv=None):
     )
     p.add_argument("--mode", choices=("free", "lock"), default="free",
                    help="free: kp=0,kd=0.07 (light but drifts); "
-                        "lock: hold the pose with smoothed kp 5..12 (default free)")
+                        "lock: hold the pose captured at start (default free)")
     p.add_argument("--enable", action="store_true",
                    help="actually drive the motors; without this it is a dry run")
     p.add_argument("--scale", type=float, default=1.0,
@@ -113,11 +114,22 @@ def parse_args(argv=None):
                         "default 0.6")
     p.add_argument("--home-kp", type=float, default=15.0, help="homing P gain (firmware 15)")
     p.add_argument("--home-kd", type=float, default=1.0, help="homing D gain (firmware 1.0)")
+    p.add_argument("--lock-kp-min", type=float, default=LOCK_KP_MIN,
+                   help=f"minimum holding kp (firmware {LOCK_KP_MIN})")
+    p.add_argument("--lock-kp-max", type=float, default=LOCK_KP_MAX,
+                   help=f"maximum holding kp (firmware {LOCK_KP_MAX})")
+    p.add_argument("--lock-kp-per-torque", type=float, default=LOCK_KP_PER_TORQUE,
+                   help=f"kp added per N.m of gravity torque (firmware {LOCK_KP_PER_TORQUE})")
+    p.add_argument("--lock-kd", type=float, default=LOCK_KD,
+                   help=f"holding damping (firmware {LOCK_KD})")
     p.add_argument("--home-timeout", type=float, default=30.0,
                    help="give up homing after N seconds (default 30)")
     p.add_argument("--fixed", default="",
                    help="axes with no hardware, frozen at an angle: "
                         '"5=-1.5455" or "4=0.03,5=-1.5455"')
+    p.add_argument("--gravity-lib", default=None,
+                   help="path to a gravity model .so "
+                        "(default gravity/build/libgravity.so = 2.0 template)")
     p.add_argument("--test", default=None, metavar="AXIS:NM",
                    help="sign test: bypass gravity, apply a constant torque to one axis, "
                         "e.g. --test 2:+0.3")
@@ -169,7 +181,14 @@ def main(argv=None) -> int:
         print(f"cannot import motorbridge: {exc}", file=sys.stderr)
         return 2
 
-    model = GravityModel()
+    try:
+        model = GravityModel(args.gravity_lib) if args.gravity_lib else GravityModel()
+    except FileNotFoundError as exc:
+        print(exc, file=sys.stderr)
+        return 2
+    if not model.model_valid():
+        print("gravity model reports inconsistent parameters (robot_parameters.h)", file=sys.stderr)
+        return 2
     period = 1.0 / args.hz
 
     print("=" * 78)
@@ -254,7 +273,7 @@ def main(argv=None) -> int:
         time.sleep(0.1)
 
     lock_target = None      # set after homing, or from the current pose
-    kp_state = [LOCK_KP_MIN] * 6
+    kp_state = [args.lock_kp_min] * 6
 
     t0 = time.monotonic()
     deadline = t0 + args.duration if args.duration > 0 else None
@@ -401,11 +420,12 @@ def main(argv=None) -> int:
                     tau[i] = clamp_torque(i, value)
                 if args.mode == "lock":
                     for axis in motors:
-                        target_kp = LOCK_KP_MIN + LOCK_KP_PER_TORQUE * abs(tau_model[axis])
-                        if target_kp > LOCK_KP_MAX:
-                            target_kp = LOCK_KP_MAX
+                        target_kp = (args.lock_kp_min
+                                     + args.lock_kp_per_torque * abs(tau_model[axis]))
+                        if target_kp > args.lock_kp_max:
+                            target_kp = args.lock_kp_max
                         kp_state[axis] += LOCK_KP_SMOOTHING * (target_kp - kp_state[axis])
-                        send_frame(axis, tau[axis], kp_state[axis], LOCK_KD)
+                        send_frame(axis, tau[axis], kp_state[axis], args.lock_kd)
                 else:
                     for axis in motors:
                         send_frame(axis, tau[axis], 0.0, args.kd)

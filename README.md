@@ -57,7 +57,7 @@ python3 gravity/calc.py --q "0,-1.2,-0.9,0.8,0.3,0"
 ## 依赖
 
 - Python 3.12（vendored wheel 的 ABI）、`pyserial`（只在 legacy 里用）
-- `libusb-1.0-0`（系统自带）
+- `libusb-1.0-0`（Linux 系统自带；Windows 用 `can/lib/libusb-1.0.dll`）
 - CMake + gcc（只用来编 `gravity/` 和 `legacy/c-uart/`）
 - 达妙 `DM_Device SDK`：`can/lib/libdm_device.so`（已放在仓库里）
 

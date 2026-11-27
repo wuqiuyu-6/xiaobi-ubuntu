@@ -1,14 +1,20 @@
 # 固件重力模型（PC 版）
 
-这里**没有重写任何算法**：三个 C 文件直接从
-`../3-20-new-controller-arm/User/gravity/` 拿来编译，一个字节都没改。
+这里**没有重写任何算法**：固件的 C 文件直接拿来编译，参数头文件也是固件那一份。
 
-```
-gravity_comp.c        角度映射 + DH 正解 + 重力矩
-gravity_math.c        4x4 矩阵运算
-gravity_identified.c  J2/J3 静态辨识修正
-gravity_config.h      DH / 质量 / 质心 / 编码器映射（唯一真源）
-```
+## 两套模型并存
+
+| | v2（默认） | v1 |
+|---|---|---|
+| 源码 | `arm-pc-sim/2.0/User/gravity/` | `3-20-new-controller-arm/User/gravity/` |
+| 几何 | Craig 改进 DH | Craig 改进 DH |
+| 质量模型 | **电机集中质量**（每台电机质量挂到指定连杆） | URDF 连杆质量 + 质心 |
+| 参数入口 | `robot_parameters.h`（DH/零点/符号/质量/质心全在这） | `gravity_config.h` + URDF 转换 |
+| 辨识修正 | 无 | J2/J3 静态辨识（限幅 ±0.40/0.15） |
+| 增益 | `GRAVITY_COMP_GAIN 0.6` | `1.0` |
+| 产物 | `libgravity.so` | `libgravity_v1.so` |
+
+两套的对外接口完全一致：`GravityComp_Calculate(encoder[6], torque[6])`。
 
 ## 构建
 
@@ -21,58 +27,69 @@ cmake --build gravity/build
 
 | 文件 | 说明 |
 |---|---|
-| `build/libgravity.so` | 与固件当前配置一致（含 J2/J3 辨识修正） |
-| `build/libgravity_cad.so` | `GRAVITY_IDENTIFIED_ENABLE=0`，纯 CAD 模型，用于和文档基准对账 |
-| `build/gravity-cli` | 命令行：stdin 每行 6 个编码器角，stdout 输出 6 个力矩 |
+| `build/libgravity.so` | **v2**，默认模型 |
+| `build/libgravity_v1.so` | v1，与 3-20 固件同配置（含辨识修正） |
+| `build/libgravity_cad.so` | v1 且关闭辨识，仅用于对文档基准 |
+| `build/gravity-cli` | stdin 每行 6 个编码器角 → stdout 6 个力矩 |
 
-固件换了目录就传 `-DFIRMWARE_DIR=/path/to/3-20-new-controller-arm`。
+固件换了目录用 `-DGRAVITY_V2_DIR=` / `-DGRAVITY_V1_DIR=` 指定。
 
 ## 用法
 
-### 六轴一起算
-
 ```bash
-python3 gravity/calc.py --zero                                # 关节映射零点
-python3 gravity/calc.py --q "0,-1.2,-0.9,0.8,0.3,0"           # 任意姿态
-python3 gravity/calc.py --q-file poses.txt                    # 每行一个姿态
-printf "0 -1.54 -1.66 1.52 0 0\n" | python3 gravity/calc.py   # stdin
-python3 gravity/calc.py --q "..." --cad                       # 纯 CAD 模型
-python3 gravity/calc.py --q "..." --csv out.csv
+# 六轴一起算（默认 v2）
+python3 gravity/calc.py --zero
+python3 gravity/calc.py --q "0,-1.2,-0.9,0.8,0.3,0"
+
+# 切到 v1 或纯 CAD
+python3 gravity/calc.py --q "..." --v1
+python3 gravity/calc.py --q "..." --cad
+
+# 指定任意 .so
+python3 gravity/calc.py --q "..." --lib /path/to/libgravity.so
 ```
 
-输出是六行表格（编码器角 / 模型角 / 补偿力矩），多姿态时输出矩阵。
-
-### 命令行
+读角/下发工具同样可以切模型：
 
 ```bash
-echo "0 -1.54 -1.66 1.52 0 0" | ./gravity/build/gravity-cli
-
-# Python
-python3 -c "
-import sys; sys.path.insert(0,'can')
-from gravity_bridge import GravityModel
-m = GravityModel()
-print(m([0,-1.54,-1.66,1.52,0,0]))
-"
+python3 can/read_angle.py --all --query --gravity --gravity-lib gravity/build/libgravity_v1.so
+python3 can/hold_arm.py --enable --gravity-lib gravity/build/libgravity_v1.so
 ```
 
 ## 输入口径（重要）
 
 传的是**编码器角**，即固件里的 `motor[i].para.pos`，不是模型角 `q`。
-`GravityComp_Calculate()` 内部自己做 `q = position_sign*(enc - encoder_zero) + offset`。
-CAN 读到的 `state.pos` 正好是同一个量，可以直接喂。
+映射在模型内部完成：`q = position_sign × (enc − encoder_zero) + theta_offset`。
 
-## 移植完整度
+两套模型的 `encoder_zero` 不同：
 
-逐文件对账见 [移植对照.md](移植对照.md)：算法层 100% 原样编译，控制层搬了两种控制律，
-保护层只搬了一半（搬了固件里关闭的力矩限幅，漏了启用的位置限位和掉线检测）。
+| 轴 | v2 (`robot_parameters.h`) | v1 (`gravity_config.h`) |
+|---|---|---|
+| J0 | 0.30 | 0.00 |
+| J1 | −1.50 | −1.54 |
+| J2 | −1.65 | −1.66 |
+| J3 | −0.20 | 1.52 |
+| J4 | 0.01 | 0.00 |
+| J5 | 0.00 | 0.00 |
+
+所以同一个编码器读数在两套模型里对应的姿态不同，**不要混用**。
 
 ## 验证结果
 
 `tests/test_gravity_so.py`：
 
-- 零位（编码器 = `GRAVITY_JOINT_MAP` 的零点）复现文档基准
-  `models/hevrobot_firmware_conversion.json` 的 `zero_pose_compensation_Nm_before_gain`，
-  最大偏差 **7.4e-8 N·m**（float32 精度量级）
-- 辨识修正只动 J2/J3，且不超过配置的 0.40 / 0.15 N·m 限幅
-- 几何自检：绕竖直轴转 J1 不改变任何重力力矩，J1 自身力矩为 0；弯 J2 时 J2 力矩响应
+| 检查 | 结果 |
+|---|---|
+| v1 CAD 零位复现文档基准 | 最大偏差 **7.4e-8 N·m** |
+| v1 辨识修正只动 J2/J3 且不超限 | PASS |
+| v2 `GravityComp_ModelValid()` | PASS |
+| v2 零位力矩合理、J0 力矩为 0、绕竖直轴转不变 | PASS |
+| v1 几何自检（J1 竖直轴无重力矩、弯 J2 有响应） | PASS |
+
+v2 的 `GravityComp_ModelValid()` 会检查 `robot_parameters.h` 的自洽性（数值非法、连杆索引越界等），
+但**不能证明几何正确**——参数是拟合/标定得到的，仍需实机验证。
+
+## 移植完整度
+
+逐文件对账见 [移植对照.md](移植对照.md)（针对 v1）。
+v2 是另一套参数化，对照的是 `arm-pc-sim/2.0` 目录。

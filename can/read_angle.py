@@ -41,7 +41,8 @@ if VENDOR.is_dir():
     sys.path.insert(0, str(VENDOR))
 
 # Point the SDK at the bundled DM_Device runtime unless the user overrides it.
-LIB = HERE / "lib" / "libdm_device.so"
+_LIB_NAME = "dm_device.dll" if sys.platform.startswith("win") else "libdm_device.so"
+LIB = HERE / "lib" / _LIB_NAME
 if LIB.exists() and "MOTOR_DM_DEVICE_LIB" not in os.environ:
     os.environ["MOTOR_DM_DEVICE_LIB"] = str(LIB)
 

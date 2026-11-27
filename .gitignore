@@ -5,3 +5,12 @@ __pycache__/
 *.o
 *.exe
 legacy/c-uart/build/
+
+# Firmware template copy: only the sources are tracked, the toolchain blobs
+# (Drivers/lib/MDK-ARM) are not needed to build the gravity model.
+2.0/Core/
+2.0/Drivers/
+2.0/lib/
+2.0/MDK-ARM/
+2.0/tools/
+2.0/CtrBoard.ioc
