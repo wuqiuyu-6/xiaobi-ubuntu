@@ -23,6 +23,7 @@
 ## 文档
 
 - **[使用说明.md](使用说明.md)** —— 完整使用手册（推荐从这里开始）
+- **[Windows复刻指南.md](Windows复刻指南.md)** —— 在干净的 Windows 机器上从零跑起来（含踩坑对照表）
 - [can/README.md](can/README.md)：读取器细节与权限
 - [gravity/README.md](gravity/README.md)：模型来源与验证
 - [legacy/README.md](legacy/README.md)：历史方案

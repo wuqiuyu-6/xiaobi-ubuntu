@@ -36,8 +36,10 @@ def _find_library(stem: str) -> Path:
     Linux/Makefiles -> build/libgravity.so
     macOS           -> build/libgravity.dylib
     Windows/MSVC    -> build/gravity.dll (or build/Release/gravity.dll)
+    Windows/MinGW   -> build/libgravity.dll (the "lib" prefix MinGW adds)
     """
-    names = (f"{stem}.dll", f"lib{stem}.so", f"lib{stem}.dylib")
+    names = (f"{stem}.dll", f"lib{stem}.dll",
+             f"lib{stem}.so", f"lib{stem}.dylib")
     for directory in (_BUILD, _BUILD / "Release", _BUILD / "Debug",
                       _BUILD / "RelWithDebInfo", _BUILD / "MinSizeRel"):
         for name in names:

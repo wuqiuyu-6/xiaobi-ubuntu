@@ -43,6 +43,12 @@ if VENDOR.is_dir():
 # Point the SDK at the bundled DM_Device runtime unless the user overrides it.
 _LIB_NAME = "dm_device.dll" if sys.platform.startswith("win") else "libdm_device.so"
 LIB = HERE / "lib" / _LIB_NAME
+if sys.platform.startswith("win") and LIB.parent.is_dir():
+    # dm_device.dll delay-loads libusb-1.0.dll that sits next to it. Windows
+    # resolves that dependency through PATH (os.add_dll_directory alone does
+    # not cover a delay-load), so hand it the directory explicitly.
+    os.add_dll_directory(str(LIB.parent))
+    os.environ["PATH"] = str(LIB.parent) + os.pathsep + os.environ.get("PATH", "")
 if LIB.exists() and "MOTOR_DM_DEVICE_LIB" not in os.environ:
     os.environ["MOTOR_DM_DEVICE_LIB"] = str(LIB)
 

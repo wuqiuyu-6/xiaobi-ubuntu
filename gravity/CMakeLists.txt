@@ -34,7 +34,11 @@ function(add_gravity_lib target source_dir)
         "${source_dir}/gravity_math.c")
     target_include_directories(${target} PRIVATE "${source_dir}")
     target_compile_options(${target} PRIVATE ${GRAVITY_OPTS})
-    target_link_libraries(${target} PRIVATE m)
+    # MSVC has no separate libm: the math functions live in the CRT. Only
+    # GCC/Clang need an explicit -lm, otherwise MSVC fails with LNK1181 m.lib.
+    if(NOT MSVC)
+        target_link_libraries(${target} PRIVATE m)
+    endif()
 
     # Windows DLLs have no exported symbols unless told otherwise. The firmware
     # sources are used verbatim, so export everything instead of adding
@@ -70,7 +74,9 @@ if(EXISTS "${GRAVITY_V1_DIR}/gravity_comp.c")
         "${GRAVITY_V1_DIR}/gravity_identified.c")
     target_include_directories(gravity_v1 PRIVATE "${GRAVITY_V1_DIR}")
     target_compile_options(gravity_v1 PRIVATE ${GRAVITY_OPTS})
-    target_link_libraries(gravity_v1 PRIVATE m)
+    if(NOT MSVC)
+        target_link_libraries(gravity_v1 PRIVATE m)
+    endif()
 
     # v1 with the identified correction disabled: the only build that must
     # reproduce the documented zero-pose torque vector.
@@ -81,7 +87,9 @@ if(EXISTS "${GRAVITY_V1_DIR}/gravity_comp.c")
     target_include_directories(gravity_cad PRIVATE "${GRAVITY_V1_DIR}")
     target_compile_options(gravity_cad PRIVATE ${GRAVITY_OPTS})
     target_compile_definitions(gravity_cad PRIVATE GRAVITY_IDENTIFIED_ENABLE=0)
-    target_link_libraries(gravity_cad PRIVATE m)
+    if(NOT MSVC)
+        target_link_libraries(gravity_cad PRIVATE m)
+    endif()
 
     if(WIN32)
         set_target_properties(gravity_v1 gravity_cad PROPERTIES
@@ -104,4 +112,7 @@ endif()
 # ---- CLI: one pose per stdin line, six torques out ----------------------
 add_executable(gravity-cli main.c)
 target_include_directories(gravity-cli PRIVATE "${GRAVITY_V2_DIR}")
-target_link_libraries(gravity-cli PRIVATE gravity m)
+target_link_libraries(gravity-cli PRIVATE gravity)
+if(NOT MSVC)
+    target_link_libraries(gravity-cli PRIVATE m)
+endif()

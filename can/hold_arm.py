@@ -49,6 +49,11 @@ sys.path.insert(0, str(HERE))
 
 _LIB_NAME = "dm_device.dll" if sys.platform.startswith("win") else "libdm_device.so"
 LIB = HERE / "lib" / _LIB_NAME
+if sys.platform.startswith("win") and LIB.parent.is_dir():
+    # dm_device.dll delay-loads libusb-1.0.dll that sits next to it; that
+    # dependency is resolved through PATH, not the DLL's own directory.
+    os.add_dll_directory(str(LIB.parent))
+    os.environ["PATH"] = str(LIB.parent) + os.pathsep + os.environ.get("PATH", "")
 if LIB.exists() and "MOTOR_DM_DEVICE_LIB" not in os.environ:
     os.environ["MOTOR_DM_DEVICE_LIB"] = str(LIB)
 
