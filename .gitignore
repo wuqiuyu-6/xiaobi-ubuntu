@@ -9,3 +9,4 @@ legacy/c-uart/build/
 # The 2.0 template folder was only an input: its gravity sources now live in
 # gravity/model/, so the folder itself is not tracked and can be deleted.
 2.0/
+vendor/

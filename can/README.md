@@ -112,3 +112,43 @@ python3 can/read_angle.py --id 0x04 --query --gravity
 
 - `legacy/c-uart/`：C 工具 `arm-sim`，从板子 UART5 读 58B/39B 遥测帧（需要一根 USB-串口线）
 - `legacy/usbcan/`：按旧 USB2CAN 帧格式直读 `/dev/ttyACM0`，实测零响应
+
+## 3D 可视化（armview）
+
+把读到的角度送进浏览器里的 3D 页面，**只读**，不发任何控制指令：
+
+依赖只有一个：**mujoco**（armview 的依赖）。它已经装在本仓库的 `vendor/` 里，
+直接用系统 `python3` 就能跑，**不需要激活任何别的虚拟环境**。
+
+```bash
+# 换机器时重装（装进本仓库，不污染系统 Python）
+python3 -m pip install --target vendor mujoco
+
+python3 can/viewer.py --demo                       # 没硬件：正弦假数据，先看页面链路
+python3 can/viewer.py --all --query                # 真机：主动查询状态 + 3D
+python3 can/viewer.py --all --query --fixed "5=-1.5455"
+```
+
+浏览器打开 <http://127.0.0.1:8008> 。
+
+`armview` 用同级 `rm27-arm-mirror/packages/armview` 的源码（脚本会自动加 `sys.path`），
+不用 `pip install`；`rm27-arm-mirror/.venv` 里那套解释器也用不上。
+
+页面来自 `armview`（从 rm27-arm-mirror 抽出的可视化包）：关节角先用固件自己的
+`GravityComp_EncoderToModelQ` 换算成模型角再显示，所以姿态和重力模型用的是同一套坐标；
+右侧「力矩」栏显示 `GravityComp_Calculate` 的结果。
+
+| 参数 | 作用 |
+|---|---|
+| `--demo` | 不接硬件，用正弦假数据驱动页面 |
+| `--all` / `--motor N` | 六轴 / 单轴（默认六轴） |
+| `--query` | 主动查询状态（总线上没人发指令时）；不加就是被动监听 |
+| `--query-hz` | 查询频率，默认 50 Hz |
+| `--fixed "5=-1.5455"` | 某轴没接：固定角度，不查询 |
+| `--fill` | 从没上报过的轴的编码器角（默认全 0） |
+| `--port` | 网页端口，默认 8008 |
+| `--dm-model` | 达妙电机型号，默认 4310 |
+| `--no-gravity` / `--gravity-lib` | 不换算模型角 / 指定 `libgravity.so` |
+
+没装 `armview` 时脚本会提示安装命令；也可以临时用
+`PYTHONPATH=../rm27-arm-mirror/packages/armview/src` 走源码。
