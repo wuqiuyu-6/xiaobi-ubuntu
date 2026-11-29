@@ -113,21 +113,101 @@ python3 can/read_angle.py --id 0x04 --query --gravity
 - `legacy/c-uart/`：C 工具 `arm-sim`，从板子 UART5 读 58B/39B 遥测帧（需要一根 USB-串口线）
 - `legacy/usbcan/`：按旧 USB2CAN 帧格式直读 `/dev/ttyACM0`，实测零响应
 
+## 主从关节映射（小臂 → arm_v7）
+
+仿真里显示的是**大臂 arm_v7**，用现在接的**小臂当主手**去驱动它。两者不是同一台机器，
+中间要一层关节映射：
+
+```
+sim_q[i] = sign[i] * raw_q[i] + zero[i]
+```
+
+* `raw_q` = 小臂的模型角（`GravityComp_EncoderToModelQ` 的输出）
+* `sim_q` = arm_v7 在 MuJoCo 里的关节角
+* **不截断**：超出从手行程也照原样显示
+
+### 配置
+
+`config/joints.yaml`（唯一来源）：
+
+```yaml
+sign:
+  joint1: -1.0
+  ...          # 六轴整体反向
+zero:
+  joint1: 0.0
+  ...          # 零位偏置
+```
+
+默认值取自 `rm27-arm-mirror` 的实测标定（全 −1 / 全 0）。那边的 J2/J3 零位标注为
+"待校准"，所以现场如果肘部姿态对不上，按下面的方法重标。
+
+### 标定
+
+**单点法（只求 zero）**
+
+```bash
+python3 can/viewer.py --all --query        # 控制台每 2 秒打印一组 raw / sim
+```
+
+把小臂摆到可重复姿态，读出 `raw`，则：
+
+```
+zero[i] = 期望角[i] - sign[i] * raw[i]
+```
+
+**两点法（sign 和 zero 一起求）**
+
+同一关节取两个姿态，间距 > 45°：
+
+```
+sign = (q2 - q1) / (raw2 - raw1)
+zero = q1 - sign * raw1
+```
+
+改完 `config/joints.yaml` 直接重跑，不用重新编译。
+
+### 怎么看映射前后的值
+
+控制台每 2 秒打印一行：
+
+```
+map raw=+0.12 -0.05 +0.30 ...  sim=-0.12 +0.05 -0.30 ...
+```
+
+`/state` 里也有：`joints` = 映射后，`raw` = 映射前。
+
+> 页面右侧栏只渲染映射后的关节角和力矩（前端是打包好的 bundle，没有 raw 这一栏）。
+
 ## 3D 可视化（armview）
 
 把读到的角度送进浏览器里的 3D 页面，**只读**，不发任何控制指令：
 
-依赖只有一个：**mujoco**（armview 的依赖）。它已经装在本仓库的 `vendor/` 里，
-直接用系统 `python3` 就能跑，**不需要激活任何别的虚拟环境**。
+依赖是 `armview`（会带 mujoco）。本仓库已经建好 `.venv` 并装好，直接跑：
 
 ```bash
-# 换机器时重装（装进本仓库，不污染系统 Python）
-python3 -m pip install --target vendor mujoco
-
-python3 can/viewer.py --demo                       # 没硬件：正弦假数据，先看页面链路
-python3 can/viewer.py --all --query                # 真机：主动查询状态 + 3D
-python3 can/viewer.py --all --query --fixed "5=-1.5455"
+.venv/bin/python can/viewer.py --demo                  # 没硬件：正弦假数据，先看页面链路
+.venv/bin/python can/viewer.py --all --query           # 真机：主动查询状态 + 3D
+.venv/bin/python can/viewer.py --all --query --fixed "5=-1.5455"
 ```
+
+换机器 / 重装：
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -e third_party/armview   # 仓库内自带的模块（含 mujoco+numpy）
+# 若 python3 -m venv 报 ensurepip 缺失：
+#   python3 -m venv --without-pip .venv && curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py && .venv/bin/python /tmp/get-pip.py
+```
+
+> 备选（不建 venv）：`python3 -m pip install --target vendor mujoco`，然后用系统
+> `python3 can/viewer.py`；脚本会把 `vendor/` 加进 `sys.path`，`armview` 走
+> `third_party/armview/src`。两种方式等价，选一种即可（同时装两份 mujoco 也行，只是多占约 100 MB）。
+>
+> `third_party/armview/` 是从 `rm27-arm-mirror/packages/armview` 复制过来的自包含副本
+> （含 MJCF + STL + 前端构建产物），本仓库不再依赖 rm27 的源码目录。
+>
+> 其它工具（`read_angle.py` / `calc.py` / `hold_arm.py`）继续用系统 `python3`，不需要 venv。
 
 浏览器打开 <http://127.0.0.1:8008> 。
 
@@ -147,8 +227,11 @@ python3 can/viewer.py --all --query --fixed "5=-1.5455"
 | `--fixed "5=-1.5455"` | 某轴没接：固定角度，不查询 |
 | `--fill` | 从没上报过的轴的编码器角（默认全 0） |
 | `--port` | 网页端口，默认 8008 |
+| `--title` | 页面标题，默认 `arm-pc-sim · CAN 主从仿真` |
 | `--dm-model` | 达妙电机型号，默认 4310 |
 | `--no-gravity` / `--gravity-lib` | 不换算模型角 / 指定 `libgravity.so` |
+| `--map PATH` | 主从映射配置，默认 `config/joints.yaml` |
+| `--no-map` | 不做映射，直接把主手模型角送去显示 |
 
 没装 `armview` 时脚本会提示安装命令；也可以临时用
 `PYTHONPATH=../rm27-arm-mirror/packages/armview/src` 走源码。

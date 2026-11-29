@@ -43,6 +43,10 @@ LIB = HERE / "lib" / _LIB_NAME
 if LIB.exists() and "MOTOR_DM_DEVICE_LIB" not in os.environ:
     os.environ["MOTOR_DM_DEVICE_LIB"] = str(LIB)
 
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+from slave_map import JointMap, load as load_joint_map  # noqa: E402
+
 RAD2DEG = 180.0 / math.pi
 
 
@@ -53,13 +57,18 @@ def import_armview():
         return armview
     except ImportError:
         pass
+    local = ROOT / "third_party" / "armview" / "src"
+    if local.is_dir():
+        sys.path.insert(0, str(local))
+        import armview  # noqa: F401
+        return armview
     sibling = ROOT.parent / "rm27-arm-mirror" / "packages" / "armview" / "src"
     if sibling.is_dir():
         sys.path.insert(0, str(sibling))
         import armview  # noqa: F401
         return armview
     print("找不到 armview，先安装：", file=sys.stderr)
-    print("  pip install -e ../rm27-arm-mirror/packages/armview", file=sys.stderr)
+    print("  .venv/bin/pip install -e third_party/armview", file=sys.stderr)
     raise SystemExit(2)
 
 
@@ -81,10 +90,11 @@ def axis_name(motor_id: int) -> str:
     return f"J{motor_id - 1}" if 1 <= motor_id <= 6 else "?"
 
 
-def run_demo(session, hz: float = 60.0) -> None:
+def run_demo(session, mapping: JointMap, hz: float = 60.0) -> None:
     """没有硬件时用正弦假数据驱动，验证页面链路。"""
-    session.set_status(True, "演示模式（假数据）", port="", source="demo")
+    session.set_status(True, f"演示模式（假数据）· {mapping.describe()}", port="", source="demo")
     t0 = time.monotonic()
+    last_print = 0.0
     while True:
         t = time.monotonic() - t0
         q = [0.35 * math.sin(2 * math.pi * 0.15 * t),
@@ -93,7 +103,13 @@ def run_demo(session, hz: float = 60.0) -> None:
              0.25 * math.sin(2 * math.pi * 0.13 * t + 0.3),
              0.30 * math.sin(2 * math.pi * 0.17 * t + 2.0),
              0.50 * math.sin(2 * math.pi * 0.07 * t)]
-        session.feed(q, tau=[0.0] * 6, source="demo")
+        sim_q = mapping.apply(q)
+        session.feed(sim_q, tau=[0.0] * 6, raw=q, source="demo")
+        now = time.monotonic()
+        if now - last_print >= 2.0:
+            last_print = now
+            print("map raw=" + " ".join(f"{v:+.2f}" for v in q)
+                  + "  sim=" + " ".join(f"{v:+.2f}" for v in sim_q), flush=True)
         time.sleep(1.0 / hz)
 
 
@@ -143,7 +159,7 @@ def open_can(args):
     return ctrl, motors, fixed, fill, gravity
 
 
-def run_can(args, session, ctrl, motors, fixed, fill, gravity) -> int:
+def run_can(args, session, ctrl, motors, fixed, fill, gravity, mapping) -> int:
     from motorbridge import CallError
 
     session.set_status(True, f"CAN 已连接 {args.device}", port=args.device, source="can")
@@ -153,6 +169,7 @@ def run_can(args, session, ctrl, motors, fixed, fill, gravity) -> int:
     last_query = {mid: 0.0 for mid, _ in motors}
     query_period = 1.0 / args.query_hz if (args.query and args.query_hz > 0) else 0.0
 
+    last_map_print = 0.0
     try:
         while True:
             now = time.monotonic()
@@ -188,12 +205,17 @@ def run_can(args, session, ctrl, motors, fixed, fill, gravity) -> int:
                 for axis, angle in latest.items():
                     encoder[axis] = angle
                 if gravity is not None:
-                    q = gravity.model_q(encoder)      # 编码器角 → 模型角
+                    q_raw = gravity.model_q(encoder)  # 编码器角 → 主手模型角
                     tau = gravity(encoder)
                 else:
-                    q = encoder
+                    q_raw = encoder
                     tau = [0.0] * 6
-                session.feed(q, tau=tau, raw=encoder, source="can")
+                q_sim = mapping.apply(q_raw)          # 主手 → 从手，不截断
+                session.feed(q_sim, tau=tau, raw=q_raw, source="can")
+                if now - last_map_print >= 2.0:
+                    last_map_print = now
+                    print("map raw=" + " ".join(f"{v:+.2f}" for v in q_raw)
+                          + "  sim=" + " ".join(f"{v:+.2f}" for v in q_sim), flush=True)
             time.sleep(0.002)
     except KeyboardInterrupt:
         return 0
@@ -202,7 +224,9 @@ def run_can(args, session, ctrl, motors, fixed, fill, gravity) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="CAN 角度 → armview 网页 3D（只读）")
     p.add_argument("--port", type=int, default=8008, help="网页端口（默认 8008）")
-    p.add_argument("--model", default=None, help="MJCF（默认 armview 自带 arm_v7）")
+    p.add_argument("--title", default="arm-pc-sim · CAN 主从仿真",
+                   help="页面标题（默认 arm-pc-sim · CAN 主从仿真）")
+    p.add_argument("--model", default=None, help="MJCF（默认 armview 自带 arm_v7_scene.xml）")
     p.add_argument("--demo", action="store_true", help="不接硬件，用正弦假数据")
     p.add_argument("--all", action="store_true", help="六轴全部读（不写 --motor 时的默认）")
     p.add_argument("--motor", type=int, default=None, help="只读某一轴 0..5（默认六轴）")
@@ -213,6 +237,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--query-hz", type=float, default=50.0)
     p.add_argument("--fixed", default="", help='没有反馈的轴固定角度："5=-1.5455"')
     p.add_argument("--fill", default="0,0,0,0,0,0", help="从没上报过的轴的编码器角")
+    p.add_argument("--map", default=str(ROOT / "config" / "joints.yaml"),
+                   help="主从映射配置（默认 config/joints.yaml）")
+    p.add_argument("--no-map", action="store_true", help="不做主从映射，直接用主手模型角")
     p.add_argument("--no-gravity", action="store_true", help="不用固件模型换算模型角")
     p.add_argument("--gravity-lib", default=None, help="libgravity.so 路径")
     return p
@@ -237,13 +264,17 @@ def main(argv=None) -> int:
 
     session = armview.PoseSession(model)
 
+    mapping = JointMap.identity() if args.no_map else load_joint_map(args.map)
+    source = "恒等映射（--no-map）" if args.no_map else args.map
+    print(f"映射: {mapping.describe()}   来源: {source}")
+
     if args.demo:
-        viewer = armview.PoseViewer(session, port=args.port).start()
+        viewer = armview.PoseViewer(session, port=args.port, title=args.title).start()
         print(f"网页: {viewer.url}")
         print(f"模型: {model.path}")
         print("只读：不使能、不控制电机，只显示姿态")
         try:
-            run_demo(session)
+            run_demo(session, mapping)
         except KeyboardInterrupt:
             pass
         finally:
@@ -260,12 +291,12 @@ def main(argv=None) -> int:
         print(exc, file=sys.stderr)
         return 2
 
-    viewer = armview.PoseViewer(session, port=args.port).start()
+    viewer = armview.PoseViewer(session, port=args.port, title=args.title).start()
     print(f"网页: {viewer.url}")
     print(f"模型: {model.path}")
     print("只读：不使能、不控制电机，只显示姿态")
     try:
-        return run_can(args, session, ctrl, motors, fixed, fill, gravity)
+        return run_can(args, session, ctrl, motors, fixed, fill, gravity, mapping)
     finally:
         try:
             ctrl.close()
