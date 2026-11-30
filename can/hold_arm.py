@@ -58,6 +58,26 @@ if LIB.exists() and "MOTOR_DM_DEVICE_LIB" not in os.environ:
     os.environ["MOTOR_DM_DEVICE_LIB"] = str(LIB)
 
 from gravity_bridge import GravityModel  # noqa: E402
+from slave_map import JointMap, load as load_joint_map  # noqa: E402
+
+
+def start_viewer(port: int):
+    """在本进程内起 armview 网页视图（和控制器共用同一个适配器）。"""
+    try:
+        import armview
+    except ImportError:
+        sibling = ROOT.parent / "rm27-arm-mirror" / "packages" / "armview" / "src"
+        if not sibling.is_dir():
+            print("没有 armview，跳过 3D 视图", file=sys.stderr)
+            return None, None
+        sys.path.insert(0, str(sibling))
+        import armview
+
+    model = armview.ArmModel()
+    session = armview.PoseSession(model)
+    viewer = armview.PoseViewer(session, port=port).start()
+    print(f"3D 视图: {viewer.url}")
+    return viewer, session
 
 # ---- firmware constants -------------------------------------------------
 # User/2-MWL(Middleware Layer)/src/motor_protect.c
@@ -95,6 +115,11 @@ def parse_args(argv=None):
     p = argparse.ArgumentParser(
         description="Compute and send gravity compensation (firmware control laws).",
     )
+    p.add_argument("--viewer", action="store_true",
+                   help="同时开 3D 网页视图（同进程，共用一个适配器）")
+    p.add_argument("--viewer-port", type=int, default=8009, help="3D 视图端口（默认 8009）")
+    p.add_argument("--map", default=str(ROOT / "config" / "joints.yaml"),
+                   help="主从映射配置（默认 config/joints.yaml）")
     p.add_argument("--mode", choices=("free", "lock"), default="free",
                    help="free: kp=0,kd=0.07 (light but drifts); "
                         "lock: hold the pose captured at start (default free)")
@@ -369,6 +394,13 @@ def main(argv=None) -> int:
     if args.mode == "lock" and test_axis is None:
         lock_target = list(enc)
 
+    viewer = viewer_session = None
+    mapping = JointMap.identity()
+    if args.viewer:
+        mapping = load_joint_map(args.map)
+        print(f"映射: {mapping.describe()}")
+        viewer, viewer_session = start_viewer(args.viewer_port)
+
     try:
         while deadline is None or time.monotonic() < deadline:
             loop_start = time.monotonic()
@@ -435,6 +467,11 @@ def main(argv=None) -> int:
                     for axis in motors:
                         send_frame(axis, tau[axis], 0.0, args.kd)
 
+            if viewer_session is not None:
+                q_raw = model.model_q(enc)
+                viewer_session.feed(mapping.apply(q_raw), tau=tau,
+                                    raw=q_raw, source="can")
+
             cycles += 1
             now = time.monotonic()
             if now - last_print >= 1.0 / args.print_hz:
@@ -460,6 +497,8 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("\nstopping ...")
     finally:
+        if viewer is not None:
+            viewer.stop()
         # ramp down instead of dropping the torque in one step
         try:
             steps = 15
